@@ -1,235 +1,295 @@
-# Multi-Source Data Intelligence & Search Pipeline
+# 🔎 Multi-Source Data Intelligence & Search Pipeline
 
-An end-to-end Python data engineering and backend platform that ingests heterogeneous data from **websites**, **REST APIs**, **PDF documents**, **CSV files**, and **JSON files**, normalizes and deduplicates records through a shared processing pipeline, stores authoritative state and version history in **PostgreSQL**, indexes documents in **OpenSearch** for full-text search, and processes ingestion jobs asynchronously via **RabbitMQ** and **FastAPI**.
+[![CI](https://github.com/Mr-Spectr/Multi-Source-Data-Intelligence-Search-Pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/Mr-Spectr/Multi-Source-Data-Intelligence-Search-Pipeline/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-API-009688?logo=fastapi&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 
----
+> **Turn scattered files, websites, and APIs into one searchable library.**
 
-## Architecture Overview
+This is a beginner-friendly data engineering project. Give it a web page, REST API, PDF, CSV, or JSON file; it cleans the information, removes duplicates, saves it safely, and makes it searchable through a simple web API.
+
+## ✨ What can I do with it?
+
+Imagine you collect product reports in CSV files, company policies in PDFs, public data from an API, and notes from websites. Searching each source separately is slow. This project gathers them into one place so you can search across all of them.
+
+| You provide | The pipeline does | You get |
+|---|---|---|
+| 🌐 Website URL | Crawls permitted pages | Searchable web content |
+| 🔌 REST API | Requests paginated records | Normalized API data |
+| 📄 PDF | Extracts embedded text | Searchable document pages |
+| 📊 CSV | Cleans columns and rows | Structured records |
+| 🧩 JSON | Flattens nested objects | Searchable JSON documents |
+
+## 🗺️ The big picture
 
 ```mermaid
-flowchart TD
-    Client["Client / API Consumer"] --> FastAPI["FastAPI Application (/api/v1)"]
-    FastAPI -->|Create Source / Job + Outbox| PG["PostgreSQL (Source of Truth)"]
-    FastAPI -->|Outbox Relay| RMQ["RabbitMQ (Durable Queue + DLQ)"]
-    RMQ -->|Manual Ack / Retry| Worker["Background Ingestion Worker"]
-    Worker --> Web["Website Connector (BS4 + Scrapy)"]
-    Worker --> API["REST API Connector (HTTPX)"]
-    Worker --> PDF["PDF Parser (PyMuPDF)"]
-    Worker --> CSV["CSV Parser (Pandas)"]
-    Worker --> JSON["JSON Parser"]
-    Web & API & PDF & CSV & JSON --> Pipeline["Processing Pipeline (Clean, Normalize, Validate, Hash, Dedup)"]
-    Pipeline -->|Upsert + Versions + Errors| PG
-    Pipeline -->|Bulk Index + Sync Tracking| OS["OpenSearch (data_intelligence_documents)"]
-    FastAPI -->|Search / Filter / Highlight| OS
+flowchart LR
+    A["🌐 Website\n🔌 API\n📄 PDF\n📊 CSV\n🧩 JSON"] --> B["⚙️ Ingestion worker"]
+    B --> C["🧹 Clean, normalize\nand remove duplicates"]
+    C --> D[("🗃️ PostgreSQL\nsource of truth")]
+    C --> E[("🔎 OpenSearch\nfast search index")]
+    F["👩‍💻 You / your app"] --> G["⚡ FastAPI"]
+    G --> D
+    G --> E
 ```
 
-### Design Principles
-- **PostgreSQL is authoritative**: All sources, jobs, documents, version snapshots (`document_versions`), ingestion errors, and transactional outbox events reside in PostgreSQL.
-- **OpenSearch is a derived index**: `search_indexed` and `search_index_error` are tracked per document in PostgreSQL so partial or full OpenSearch failures can be reconciled or re-indexed via `POST /api/v1/search/reindex` or `scripts/reconcile_and_reindex.py`.
-- **Reliable async dispatch**: Jobs and outbox events are committed atomically in PostgreSQL before publishing persistent messages to RabbitMQ (`delivery_mode=2`, durable queues, manual acks, bounded retries, DLQ).
-- **Security by default**: External HTTP(S) URLs and redirects undergo SSRF validation (blocking private, loopback, link-local, and metadata IPs via DNS resolution checks unless `ALLOW_PRIVATE_NETWORKS=true` for local testing); file uploads enforce extension sanitization and size limits; credentials come from environment variables and are redacted in logs and API responses.
+### Follow one item through the system
 
----
+```mermaid
+sequenceDiagram
+    participant You as 👩‍💻 You
+    participant API as ⚡ FastAPI
+    participant Queue as 📨 RabbitMQ
+    participant Worker as ⚙️ Worker
+    participant Store as 🗃️ PostgreSQL
+    participant Search as 🔎 OpenSearch
 
-## Technology Stack
-
-| Component | Technology |
-|---|---|
-| Language | Python 3.12 |
-| Web Framework | FastAPI + Uvicorn |
-| Validation & Settings | Pydantic v2 + Pydantic Settings |
-| HTML & Crawling | BeautifulSoup4 (`lxml`) + Scrapy |
-| HTTP Clients | HTTPX + Requests |
-| Tabular & PDF Parsing | Pandas + PyMuPDF (`pymupdf`) |
-| Relational Database & Migrations | PostgreSQL + SQLAlchemy 2 + Alembic |
-| Search Engine | OpenSearch (`opensearch-py`) |
-| Message Broker | RabbitMQ (`pika`) |
-| Containerization | Docker + Docker Compose |
-| Testing | Pytest |
-
----
-
-## Repository Structure
-
-```text
-app/
-  main.py                      # FastAPI app factory, lifespan, /health, error handlers
-  api/
-    dependencies.py            # FastAPI DI providers
-    routes/
-      sources.py               # /api/v1/sources
-      ingestion.py             # /api/v1/ingestion/*
-      documents.py             # /api/v1/documents/*
-      search.py                # /api/v1/search & /api/v1/search/reindex
-  connectors/
-    base.py                    # StandardDocument, ConnectorResult, BaseConnector
-    web/
-      beautifulsoup_scraper.py # Single-page scraper + HTML extractor
-      scrapy_crawler/          # Multi-page Scrapy spider, SSRF middleware, dedup pipeline
-    api/rest_connector.py      # Configurable REST API connector (auth, pagination, retries)
-    pdf/pdf_parser.py          # Page-level PDF extractor
-    csv/csv_parser.py          # Pandas CSV normalizer
-    json/json_parser.py        # Nested JSON flattener & parser
-  processing/
-    cleaner.py                 # HTML stripping, control char removal, whitespace cleanup
-    normalizer.py              # Regex utilities, URL/date/field normalization
-    validator.py               # Document schema & constraints validator
-    deduplicator.py            # Deterministic UUIDv5 + SHA-256 deduplication
-    pipeline.py                # Orchestrated processing pipeline
-  database/
-    models.py                  # ORM models (sources, ingestion_jobs, documents, document_versions, ingestion_errors, outbox_events)
-    session.py                 # Engine, session factory, transactional scope
-    repositories.py            # CRUD, versioning, outbox, error tracking
-  search/
-    opensearch_client.py       # OpenSearch client & health check
-    index_manager.py           # Index mappings, bulk sync, failure recovery, re-index
-    search_service.py          # Full-text, filters, pagination, sorting, highlighting
-  messaging/
-    rabbitmq.py                # Durable exchanges, main queue, DLX/DLQ topology
-    publisher.py               # Persistent publish + transactional outbox relay
-    consumer.py                # Manual ack, retry headers, DLQ routing
-  workers/
-    ingestion_worker.py        # Worker dispatcher & job execution
-  services/
-    ingestion_service.py       # Source registration, async job creation, file upload handling
-    document_service.py        # Document queries & synchronized deletion
-  schemas/                     # Pydantic API request/response schemas
-  core/
-    config.py                  # Environment settings
-    logging.py                 # Structured JSON logger with secret redaction
-    security.py                # SSRF URL validator, upload validation, secret masking
-migrations/                    # Alembic environment & initial PostgreSQL schema
-scripts/                       # Entrypoint and OpenSearch/outbox reconciliation script
-sample_data/                   # Sample PDF, CSV, and JSON inputs
-tests/                         # Unit, integration, and end-to-end test suites
+    You->>API: Upload CSV / register source
+    API->>Store: Save source and job
+    API->>Queue: Queue job safely
+    Queue->>Worker: Deliver job
+    Worker->>Worker: Parse → clean → validate → deduplicate
+    Worker->>Store: Save documents and history
+    Worker->>Search: Add documents to search index
+    You->>API: Search for a phrase
+    API->>Search: Find matching documents
+    Search-->>You: Results with highlights
 ```
 
----
+## 🧠 Learn the building blocks
 
-## Database Schema
-
-Managed by Alembic (`migrations/versions/0001_initial_schema.py`):
-- `sources`: Registered data source configurations (`id`, `source_name`, `source_type`, `source_url`, `configuration` JSONB, `is_active`, timestamps).
-- `ingestion_jobs`: Async job status and observability metrics (`id`, `source_id`, `status`, `job_type`, record counters, `statistics` JSONB, `error_message`, timestamps).
-- `documents`: Normalized documents (`id`, `source_id`, `source_type`, `source_url`, `title`, `content`, `raw_content`, `content_hash`, `content_type`, `metadata` JSONB, `search_indexed`, `search_index_error`, timestamps).
-- `document_versions`: Immutable historical snapshots created whenever a document's `content_hash` changes.
-- `ingestion_errors`: Per-record or connector failures linked to `ingestion_jobs`.
-- `outbox_events`: Transactional outbox table guaranteeing reliable job publishing to RabbitMQ.
-
----
-
-## Running with Docker Compose
-
-1. Copy `.env.example` to `.env` if customizing local configuration (default development credentials are included in `.env.example` and `docker-compose.yml`).
-2. Start all 5 services (`postgres`, `rabbitmq`, `opensearch`, `api`, `worker`):
-   ```bash
-   docker compose up --build
-   ```
-3. Service endpoints:
-   - **FastAPI Swagger UI**: `http://localhost:8000/docs`
-   - **Health Check**: `http://localhost:8000/health`
-   - **RabbitMQ Management**: `http://localhost:15672` (`guest` / `guest` in dev)
-   - **OpenSearch**: `http://localhost:9200`
-
-> **Production Security Note:** Development defaults disable the OpenSearch security plugin and use `postgres`/`guest` credentials. For production, supply strong credentials via secret manager / environment variables, enable TLS (`OPENSEARCH_USE_SSL=true`, `OPENSEARCH_VERIFY_CERTS=true`), set `ALLOW_PRIVATE_NETWORKS=false`, and restrict network exposure.
-
-## Deployment
-
-This is a multi-container backend: it needs the API, a worker, PostgreSQL, RabbitMQ, and OpenSearch. GitHub Actions validates every push, while a Docker-capable host runs the application.
-
-1. Provision a Linux VM or managed container platform that supports persistent volumes and private service networking.
-2. Clone this repository, copy `.env.example` to `.env`, and replace every development credential with a strong secret. Keep `.env` out of source control.
-3. In production, use managed PostgreSQL/RabbitMQ/OpenSearch where available, or restrict the Compose service ports to the private network. Enable OpenSearch TLS and authentication.
-4. Start the stack with:
-
-   ```bash
-   docker compose up -d --build
-   ```
-
-5. Confirm the service is ready at `http://YOUR_HOST:8000/health`; the OpenAPI UI is at `/docs`.
-
-GitHub Pages cannot deploy this project because it serves only static sites and cannot run the required Python process or data services. The included GitHub Actions workflow runs the test suite on pushes and pull requests.
-
----
-
-## Running Locally (Python Virtual Environment)
-
-```bash
-python -m venv .venv
-# Windows PowerShell:
-.\.venv\Scripts\Activate.ps1
-# Linux/macOS:
-# source .venv/bin/activate
-
-pip install -r requirements.txt
-cp .env.example .env
-
-# Run database migrations (requires running PostgreSQL)
-alembic upgrade head
-
-# Start API server
-uvicorn app.main:app --host 0.0.0.0 --port 8000
-
-# Start background worker (separate terminal)
-python -m app.workers.ingestion_worker
-```
-
----
-
-## API Endpoints & Examples
-
-| Method | Path | Description |
+| Icon | Name | Plain-English job |
 |---|---|---|
-| `GET` | `/health` | Application and dependency readiness check |
-| `POST` | `/api/v1/sources` | Register a website, API, PDF, CSV, or JSON source |
-| `GET` | `/api/v1/sources` | List registered sources (paginated, filterable) |
-| `GET` | `/api/v1/sources/{id}` | Get source details |
-| `DELETE` | `/api/v1/sources/{id}` | Delete source and cascaded records |
-| `POST` | `/api/v1/ingestion/start` | Queue async ingestion job (`202 Accepted`) |
-| `POST` | `/api/v1/ingestion/upload` | Upload PDF/CSV/JSON and queue job (`202 Accepted`) |
-| `GET` | `/api/v1/ingestion/jobs` | List ingestion jobs |
-| `GET` | `/api/v1/ingestion/jobs/{id}` | Get job status, statistics, and errors |
-| `GET` | `/api/v1/documents` | List normalized documents |
-| `GET` | `/api/v1/documents/{id}` | Get document and version history |
-| `DELETE` | `/api/v1/documents/{id}` | Delete document from PostgreSQL & OpenSearch |
-| `GET` | `/api/v1/search` | Full-text search with filters, sorting, pagination, highlights |
-| `POST` | `/api/v1/search/reindex` | Re-index OpenSearch from PostgreSQL |
+| ⚡ | **FastAPI** | The front door. It gives you URLs such as `/docs` and `/api/v1/search`. |
+| 🗃️ | **PostgreSQL** | The reliable notebook. It stores sources, jobs, documents, errors, and previous versions. |
+| 📨 | **RabbitMQ** | The task queue. It lets slow imports run in the background instead of making you wait. |
+| ⚙️ | **Worker** | The background helper that performs imports. |
+| 🔎 | **OpenSearch** | The fast librarian. It finds matching words and highlights them. |
+| 🐳 | **Docker Compose** | The starter button that runs all five pieces together. |
 
-### Example: Register Website Source & Start Ingestion
+> **Why both PostgreSQL and OpenSearch?** PostgreSQL is the permanent record. OpenSearch is a fast, rebuildable copy optimized for searching.
+
+---
+
+## 🚀 Quick start — run it on your machine
+
+### 1. Install the only prerequisite
+
+Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and make sure it is running. Then open PowerShell or a terminal in this project folder.
+
+Check your installation:
+
 ```bash
-curl -X POST http://localhost:8000/api/v1/sources \
-  -H "Content-Type: application/json" \
-  -d '{
-    "source_name": "Example Docs",
-    "source_type": "website",
-    "source_url": "https://example.com/",
-    "configuration": {"mode": "crawl", "max_pages": 10, "max_depth": 2}
-  }'
-
-curl -X POST http://localhost:8000/api/v1/ingestion/start \
-  -H "Content-Type: application/json" \
-  -d '{"source_id": "<SOURCE_UUID>"}'
+docker --version
+docker compose version
 ```
 
-### Example: Upload Sample File & Search
+### 2. Start the complete stack
+
+```bash
+docker compose up --build
+```
+
+The first run downloads images, so give it a few minutes. Keep this terminal open until the services have started.
+
+### 3. Open the interactive API playground
+
+Open **[http://localhost:8000/docs](http://localhost:8000/docs)** in your browser. This is Swagger UI: click any endpoint, choose **Try it out**, enter data, and press **Execute**—no frontend or API client is required.
+
+Also useful:
+
+| Open this | What it tells you |
+|---|---|
+| [http://localhost:8000/health](http://localhost:8000/health) | Whether the application is healthy |
+| [http://localhost:8000/docs](http://localhost:8000/docs) | Interactive API documentation |
+| [http://localhost:15672](http://localhost:15672) | RabbitMQ dashboard (`guest` / `guest`, development only) |
+| [http://localhost:9200](http://localhost:9200) | OpenSearch service response |
+
+### 4. Stop it when you are finished
+
+Press <kbd>Ctrl</kbd> + <kbd>C</kbd>, then run:
+
+```bash
+docker compose down
+```
+
+Your database and index data remain in Docker volumes. Add `-v` only when you intentionally want to delete that local data.
+
+---
+
+## 🎯 Your first experiment
+
+Try importing the included CSV file. With the stack running, open a second terminal in this folder and run:
+
 ```bash
 curl -X POST http://localhost:8000/api/v1/ingestion/upload \
   -F "file=@sample_data/sample_metrics.csv" \
   -F "source_name=Sample Metrics"
+```
 
+The response includes a job ID. Watch the worker logs in the terminal running Docker, then search for content:
+
+```bash
 curl "http://localhost:8000/api/v1/search?q=OpenSearch&source_type=csv&page=1&page_size=10"
 ```
 
----
+**Windows PowerShell tip:** `curl` may be an alias. If the command behaves unexpectedly, use `curl.exe` instead of `curl`.
 
-## Testing
+### Try a website next
 
-Run the full automated Pytest suite:
-```bash
-pytest -v
+1. In [Swagger UI](http://localhost:8000/docs), open `POST /api/v1/sources`.
+2. Click **Try it out** and paste this example body:
+
+```json
+{
+  "source_name": "Example Docs",
+  "source_type": "website",
+  "source_url": "https://example.com/",
+  "configuration": {
+    "mode": "crawl",
+    "max_pages": 10,
+    "max_depth": 2
+  }
+}
 ```
 
-### Known Limitations & Environment Notes
-- Automated tests validate Scrapy crawling and single-page scraping against local `ThreadingHTTPServer` fixtures, REST API connector behavior against `httpx.MockTransport`, Alembic PostgreSQL DDL generation + SQLite schema execution, and OpenSearch/RabbitMQ integration using protocol-compatible in-memory fakes (`tests/fakes.py`).
-- Live Docker Compose (`docker compose up --build`) and live external PostgreSQL/RabbitMQ/OpenSearch daemon checks require Docker Desktop / running infrastructure daemons (not installed in the local build environment where this codebase was developed).
-- PDF parsing uses text extraction via PyMuPDF; scanned image-only PDFs without embedded text do not undergo OCR.
+3. Execute it and copy the returned `id`.
+4. Open `POST /api/v1/ingestion/start`, insert the source ID, and execute it.
+5. Check `GET /api/v1/ingestion/jobs/{job_id}` until its status is complete.
+6. Use `GET /api/v1/search` to explore the imported content.
+
+> **Safe crawling:** The application respects configured limits and blocks private, loopback, link-local, and cloud-metadata targets by default. Only ingest content you are allowed to access.
+
+---
+
+## 🧰 What is inside the box?
+
+```text
+app/
+├── api/          # 🌐 HTTP endpoints (the API front door)
+├── connectors/   # 🔌 Readers for websites, APIs, PDFs, CSV, and JSON
+├── processing/   # 🧹 Cleaning, validation, normalization, deduplication
+├── database/     # 🗃️ Database models and repository code
+├── messaging/    # 📨 RabbitMQ publishing and retry logic
+├── search/       # 🔎 OpenSearch index and query code
+├── services/     # 🤝 Business logic used by the API and worker
+└── workers/      # ⚙️ Background ingestion worker
+migrations/       # 🧱 Database schema changes (Alembic)
+sample_data/      # 🧪 Small files for your first experiments
+tests/            # ✅ Automated checks
+```
+
+## 🛣️ API map
+
+| Goal | Start here |
+|---|---|
+| Is everything running? | `GET /health` |
+| Add a website/API source | `POST /api/v1/sources` |
+| Upload a PDF, CSV, or JSON file | `POST /api/v1/ingestion/upload` |
+| Start an import from a saved source | `POST /api/v1/ingestion/start` |
+| Check import progress | `GET /api/v1/ingestion/jobs/{job_id}` |
+| Browse imported documents | `GET /api/v1/documents` |
+| Search every source | `GET /api/v1/search?q=your+words` |
+| Rebuild the search index | `POST /api/v1/search/reindex` |
+
+Full interactive details and request schemas are always available at [Swagger UI](http://localhost:8000/docs) while the application is running.
+
+---
+
+## 🧪 Learn by testing
+
+You can run the test suite without starting Docker:
+
+```bash
+python -m venv .venv
+
+# Windows PowerShell
+.\.venv\Scripts\Activate.ps1
+
+# macOS / Linux (use this instead of the line above)
+# source .venv/bin/activate
+
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+pytest -q
+```
+
+The tests cover parsing, processing, the API, retries, indexing behavior, and an end-to-end five-source flow. They use test doubles for external services, so the suite stays quick and safe to run locally.
+
+## 🏗️ Build it from source (without Docker)
+
+This path is useful when you want to inspect or change the Python code. You will need running PostgreSQL, RabbitMQ, and OpenSearch services first.
+
+```bash
+python -m venv .venv
+# Windows: .\.venv\Scripts\Activate.ps1
+# macOS/Linux: source .venv/bin/activate
+python -m pip install -r requirements.txt
+
+# Windows PowerShell
+Copy-Item .env.example .env
+
+alembic upgrade head
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+# New terminal: start the background worker
+python -m app.workers.ingestion_worker
+```
+
+## 🧩 Technology choices
+
+| Need | Tool | Why it is here |
+|---|---|---|
+| API | FastAPI + Uvicorn | Clear, fast Python web endpoints and automatic docs |
+| Data validation | Pydantic | Catches invalid input early |
+| Database | PostgreSQL + SQLAlchemy + Alembic | Durable data plus tracked schema migrations |
+| Web import | BeautifulSoup + Scrapy | Single-page and multi-page website ingestion |
+| File import | Pandas + PyMuPDF | CSV parsing and PDF text extraction |
+| Background work | RabbitMQ + Pika | Reliable asynchronous ingestion jobs |
+| Search | OpenSearch | Full-text search, filters, sorting, highlights |
+| Containers | Docker Compose | One command to run the complete local system |
+
+## 🔐 Security and reliability, in human terms
+
+- **No secret values in the repository:** copy `.env.example` to `.env`; `.env` is ignored by Git.
+- **Safer URL imports:** SSRF checks block internal/private network targets by default.
+- **Reliable jobs:** a transactional outbox saves a job before RabbitMQ receives it, reducing the risk of a lost task.
+- **Retries and dead-letter queue:** repeatedly failing jobs are kept for inspection instead of disappearing.
+- **Document history:** changed documents keep previous versions.
+- **Search can be repaired:** PostgreSQL remains authoritative, and the search index can be rebuilt.
+
+## 🌍 Deployment overview
+
+For a real deployment, use a Linux server or container platform with persistent volumes and private service networking. GitHub Actions checks every push, but GitHub Pages cannot run this Python + database + queue + search stack.
+
+Before exposing it publicly:
+
+1. Replace every development password in `.env` with a unique strong secret.
+2. Do not expose PostgreSQL, RabbitMQ, or OpenSearch to the public internet.
+3. Enable OpenSearch authentication and TLS; the supplied Compose configuration is intentionally convenient for local development.
+4. Put the API behind HTTPS (for example, Caddy or Nginx), configure backups, and use a server with adequate memory for OpenSearch.
+
+Then start it with:
+
+```bash
+docker compose up -d --build
+```
+
+## ⚠️ Current limitations
+
+- PDF import extracts embedded text; image-only scanned PDFs need an OCR extension.
+- Live Docker integration needs Docker Desktop or a compatible Docker host.
+- The included development Compose profile prioritizes easy learning over production security.
+
+## 🤝 Next learning challenges
+
+- Add an OCR connector for scanned PDFs.
+- Add a small web frontend that calls the search endpoint.
+- Add authentication for API users.
+- Add source scheduling (for example, re-crawl a website daily).
+- Deploy the stack to a VPS and add a GitHub Actions SSH deployment workflow.
+
+---
+
+If you build something with this project, open an issue or share what you learned. Happy exploring! 🚀
