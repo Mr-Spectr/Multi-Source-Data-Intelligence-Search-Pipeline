@@ -1,0 +1,5 @@
+Title,Source System,Owner Email,Latency MS,Environment
+Ingestion Gateway,FastAPI,api-team@example.com,18,production
+Async Broker,RabbitMQ,infra-team@example.com,6,production
+Search Cluster,OpenSearch,search-team@example.com,24,production
+Primary Store,PostgreSQL,data-team@example.com,9,production

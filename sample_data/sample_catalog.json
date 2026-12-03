@@ -1,0 +1,24 @@
+{
+  "records": [
+    {
+      "id": "cat-001",
+      "title": "Distributed Ingestion Overview",
+      "author": "Platform Engineering",
+      "published_date": "2026-12-01",
+      "details": {
+        "architecture": "FastAPI + RabbitMQ + PostgreSQL + OpenSearch",
+        "capabilities": ["web-crawling", "rest-api", "pdf", "csv", "json"]
+      }
+    },
+    {
+      "id": "cat-002",
+      "title": "Search Relevance & Filtering",
+      "author": "Search Team",
+      "published_date": "2026-12-02",
+      "details": {
+        "engine": "OpenSearch",
+        "features": ["full-text", "highlighting", "pagination", "source-filtering"]
+      }
+    }
+  ]
+}
