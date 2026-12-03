@@ -34,6 +34,27 @@ flowchart LR
     G --> E
 ```
 
+### Detailed architecture flow
+
+The diagram below preserves the original, more technical view of the architecture. Use it after the overview when you want to see exactly how data travels through the services.
+
+```mermaid
+flowchart TD
+    Client["Client / API Consumer"] --> FastAPI["FastAPI Application (/api/v1)"]
+    FastAPI -->|Create Source / Job + Outbox| PG["PostgreSQL (Source of Truth)"]
+    FastAPI -->|Outbox Relay| RMQ["RabbitMQ (Durable Queue + DLQ)"]
+    RMQ -->|Manual Ack / Retry| Worker["Background Ingestion Worker"]
+    Worker --> Web["Website Connector (BS4 + Scrapy)"]
+    Worker --> API["REST API Connector (HTTPX)"]
+    Worker --> PDF["PDF Parser (PyMuPDF)"]
+    Worker --> CSV["CSV Parser (Pandas)"]
+    Worker --> JSON["JSON Parser"]
+    Web & API & PDF & CSV & JSON --> Pipeline["Processing Pipeline (Clean, Normalize, Validate, Hash, Dedup)"]
+    Pipeline -->|Upsert + Versions + Errors| PG
+    Pipeline -->|Bulk Index + Sync Tracking| OS["OpenSearch (data_intelligence_documents)"]
+    FastAPI -->|Search / Filter / Highlight| OS
+```
+
 ### Follow one item through the system
 
 ```mermaid
